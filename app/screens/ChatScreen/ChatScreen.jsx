@@ -1,16 +1,11 @@
-import { View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, FlatList, TextInput, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Feather from "react-native-feather";
-import { useNavigation } from '@react-navigation/native';
-import React, { useState } from 'react';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import React, { useCallback, useMemo, useState } from 'react';
 import { useAuth } from '../../contexts/AuthContext';
-
-const CHATS = [
-    { id: 'telheiras', title: 'Alerta Telheiras', description: 'Comunidade de Telheiras em vigia.', short: 'Último alerta há 5 min' },
-    { id: 'campo_grande', title: 'Alerta Campo Grande', description: 'Alertas junto ao jardim e estação.', short: 'Movimento estranho no jardim' },
-    { id: 'amadora', title: 'Alerta Amadora', description: 'Reboleira, Venteira e arredores.', short: 'Novo avistamento na Reboleira' },
-    { id: 'odivelas', title: 'Alerta Odivelas', description: 'Linha amarela e zona centro.', short: 'Monstro perto da estação' },
-];
+import { COLORS } from '../../theme/colors';
+import { apiGetZones, apiSubscribeToZone } from '../../api/zones';
 
 const ChatScreen = () => {
 
@@ -18,10 +13,70 @@ const ChatScreen = () => {
     const [mode, setMode] = useState('regional'); // 'global' | 'regional'
     const { user } = useAuth();
 
+    const [query, setQuery] = useState('');
+    const [zones, setZones] = useState([]);
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState('');
+    const [subscribingId, setSubscribingId] = useState('');
+
+    const loadZones = useCallback(async () => {
+        setError('');
+        setLoading(true);
+        try {
+            const data = await apiGetZones();
+            const list = Array.isArray(data) ? data : (data?.zones || data?.data || []);
+            setZones(Array.isArray(list) ? list : []);
+        } catch (e) {
+            setError(e?.message || 'Não foi possível carregar as zonas.');
+        } finally {
+            setLoading(false);
+        }
+    }, []);
+
+    useFocusEffect(
+        useCallback(() => {
+            if (mode === 'regional') loadZones();
+        }, [loadZones, mode])
+    );
+
+    const filteredZones = useMemo(() => {
+        const q = query.trim().toLowerCase();
+        if (!q) return zones;
+        return zones.filter((z) =>
+            String(z?.name || '').toLowerCase().includes(q) ||
+            String(z?.slug || '').toLowerCase().includes(q)
+        );
+    }, [query, zones]);
+
+    const isSubscribed = useCallback((zone) => {
+        const subs = zone?.subscribers || [];
+        if (!user?.id || !Array.isArray(subs)) return false;
+        return subs.some((u) => String(u?.id) === String(user.id));
+    }, [user?.id]);
+
+    const handleSubscribe = useCallback(async (zone) => {
+        if (!user?.id) {
+            setError('Inicia sessão para subscrever.');
+            return;
+        }
+        if (!zone?.id) return;
+        setError('');
+        setSubscribingId(String(zone.id));
+        try {
+            await apiSubscribeToZone({ zoneId: zone.id, userId: user.id });
+            await loadZones();
+        } catch (e) {
+            setError(e?.message || 'Não foi possível subscrever.');
+        } finally {
+            setSubscribingId('');
+        }
+    }, [loadZones, user?.id]);
+
     const handleOpenChat = (chat) => {
         navigation.navigate('ChatDetail', {
-            chatId: chat.id,
-            title: chat.title,
+            zoneId: chat.id,
+            title: chat.title || chat.name,
+            zone: chat,
         });
     };
 
@@ -50,11 +105,13 @@ const ChatScreen = () => {
                 {mode === 'regional' && (
                     <View style={styles.searchBarContainer}>
                         <View style={styles.searchBar}>
-                            <Feather.Search width={16} height={16} color="#999" />
+                            <Feather.Search width={16} height={16} color={COLORS.placeholder} />
                             <TextInput
                                 style={styles.searchInput}
                                 placeholder="Procurar zonas..."
-                                placeholderTextColor="#999"
+                                placeholderTextColor={COLORS.placeholder}
+                                value={query}
+                                onChangeText={setQuery}
                             />
                         </View>
                     </View>
@@ -71,37 +128,81 @@ const ChatScreen = () => {
                                 </View>
                             </View>
                             <View style={styles.chatItemTextContainer}>
-                                <Text style={styles.chatTitle}>Chat Global</Text>
-                                <Text style={styles.chatDescription} numberOfLines={2}>
+                                <Text style={styles.chatTitleGlobal}>Chat Global</Text>
+                                <Text style={styles.chatDescriptionGlobal} numberOfLines={2}>
                                     Conversa com caçadores do país inteiro. Partilhe alertas gerais e tendências.
                                 </Text>
                             </View>
                         </TouchableOpacity>
                     ) : (
                         <FlatList
-                            data={CHATS}
-                            keyExtractor={(item) => item.id}
+                            data={filteredZones}
+                            keyExtractor={(item) => String(item.id)}
                             contentContainerStyle={styles.chatListContent}
                             ItemSeparatorComponent={() => <View style={styles.separator} />}
-                            renderItem={({ item }) => (
-                                <TouchableOpacity style={styles.chatItem} onPress={() => handleOpenChat(item)}>
-                                    <View style={styles.avatarContainer}>
-                                        <View style={styles.avatarCircle}>
-                                            <Text style={styles.avatarText}>{item.title.replace('Alerta ', '').charAt(0)}</Text>
+                            ListHeaderComponent={
+                                <>
+                                    <View style={styles.headerRow}>
+                                        <Text style={styles.sectionTitle}>Zonas próximas</Text>
+                                        <TouchableOpacity style={styles.refreshButton} onPress={loadZones} disabled={loading}>
+                                            <Feather.RefreshCcw width={16} height={16} color={COLORS.mutedText} />
+                                        </TouchableOpacity>
+                                    </View>
+                                    {error ? (
+                                        <View style={styles.errorBox}>
+                                            <Text style={styles.errorText}>{error}</Text>
                                         </View>
-                                    </View>
-                                    <View style={styles.chatItemTextContainer}>
-                                        <Text style={styles.chatTitle}>{item.title}</Text>
-                                        <Text style={styles.chatDescription} numberOfLines={1}>{item.short}</Text>
-                                    </View>
-                                    <View style={styles.chatMeta}>
-                                        <Text style={styles.chatTime}>Agora</Text>
-                                        <View style={styles.unreadBadge}>
-                                            <Text style={styles.unreadBadgeText}>3</Text>
+                                    ) : null}
+                                    {loading ? (
+                                        <View style={styles.loadingRow}>
+                                            <ActivityIndicator color={COLORS.accent} />
+                                            <Text style={styles.loadingText}>A carregar zonas…</Text>
                                         </View>
+                                    ) : null}
+                                </>
+                            }
+                            renderItem={({ item }) => {
+                                const subscribed = isSubscribed(item);
+                                const count = Array.isArray(item?.subscribers) ? item.subscribers.length : 0;
+                                const title = item?.name || 'Zona';
+                                const subtitle = `${count} subscritor${count === 1 ? '' : 'es'} · raio ${item?.radiusMeters || 0}m`;
+
+                                return (
+                                    <TouchableOpacity style={styles.chatItem} onPress={() => handleOpenChat(item)}>
+                                        <View style={styles.avatarContainer}>
+                                            <View style={styles.avatarCircle}>
+                                                <Text style={styles.avatarText}>{String(title).charAt(0).toUpperCase()}</Text>
+                                            </View>
+                                        </View>
+                                        <View style={styles.chatItemTextContainer}>
+                                            <Text style={styles.chatTitle}>{title}</Text>
+                                            <Text style={styles.chatDescription} numberOfLines={1}>{subtitle}</Text>
+                                        </View>
+                                        <View style={styles.chatMeta}>
+                                            {subscribed ? (
+                                                <View style={styles.subscribedPill}>
+                                                    <Text style={styles.subscribedText}>Subscrito</Text>
+                                                </View>
+                                            ) : (
+                                                <TouchableOpacity
+                                                    style={[styles.subscribeButton, (!user?.id || subscribingId === String(item.id)) && styles.subscribeButtonDisabled]}
+                                                    onPress={() => handleSubscribe(item)}
+                                                    disabled={!user?.id || subscribingId === String(item.id)}
+                                                >
+                                                    <Text style={styles.subscribeButtonText}>{subscribingId === String(item.id) ? '…' : 'Subscrever'}</Text>
+                                                </TouchableOpacity>
+                                            )}
+                                        </View>
+                                    </TouchableOpacity>
+                                );
+                            }}
+                            ListEmptyComponent={
+                                loading ? null : (
+                                    <View style={styles.emptyContainer}>
+                                        <Text style={styles.emptyText}>Sem zonas para mostrar.</Text>
                                     </View>
-                                </TouchableOpacity>
-                            )}
+                                )
+                            }
                         />
                     )}
                 </View>
@@ -113,21 +214,38 @@ const ChatScreen = () => {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#ffffff',
+        backgroundColor: COLORS.bg,
     },
     body: {
         flex: 1,
         width: '100%',
-        backgroundColor: '#ffffff',
+        backgroundColor: COLORS.bg,
+    },
+    userInfoBar: {
+        marginHorizontal: 18,
+        marginTop: 10,
+        marginBottom: 6,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        borderRadius: 14,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    userInfoText: {
+        color: COLORS.mutedText,
+        fontSize: 13,
     },
     toggleContainer: {
         flexDirection: 'row',
         alignSelf: 'center',
         marginTop: 12,
         marginBottom: 8,
-        backgroundColor: '#f0f0f5',
+        backgroundColor: COLORS.surface,
         borderRadius: 20,
         padding: 2,
+        borderWidth: 1,
+        borderColor: COLORS.border,
     },
     toggleButton: {
         paddingVertical: 6,
@@ -135,52 +253,59 @@ const styles = StyleSheet.create({
         borderRadius: 18,
     },
     toggleButtonActive: {
-        backgroundColor: '#ffffff',
+        backgroundColor: COLORS.accentSoft,
     },
     toggleText: {
         fontSize: 13,
-        color: '#666',
+        color: COLORS.mutedText,
         fontWeight: '500',
     },
     toggleTextActive: {
-        color: '#000',
+        color: COLORS.text,
+        fontWeight: '800',
     },
     searchBarContainer: {
         width: '100%',
-        backgroundColor: '#ffffff',
+        backgroundColor: COLORS.bg,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 20,
+        paddingHorizontal: 18,
     },
     searchBar: {
         width: '100%',
         height: 35,
-        backgroundColor: '#f0f0f5',
+        backgroundColor: COLORS.surface,
         borderRadius: 15,
         flexDirection: 'row',
         alignItems: 'center',
         paddingHorizontal: 10,
+        borderWidth: 1,
+        borderColor: COLORS.border,
     },
     searchInput: {
         flex: 1,
         marginLeft: 6,
         fontSize: 14,
-        color: '#111',
+        color: COLORS.text,
     },
     chatList: {
         flex: 1,
         width: '100%',
-        backgroundColor: '#ffffff',
+        backgroundColor: COLORS.bg,
     },
     chatListContent: {
-        paddingHorizontal: 20,
-        paddingVertical: 10,
+        paddingHorizontal: 18,
+        paddingVertical: 12,
     },
     chatItem: {
         flexDirection: 'row',
         alignItems: 'center',
         paddingVertical: 12,
-        backgroundColor: '#ffffff',
+        paddingHorizontal: 12,
+        backgroundColor: COLORS.surface,
+        borderRadius: 16,
+        borderWidth: 1,
+        borderColor: COLORS.border,
     },
     avatarContainer: {
         marginRight: 12,
@@ -189,12 +314,14 @@ const styles = StyleSheet.create({
         width: 44,
         height: 44,
         borderRadius: 22,
-        backgroundColor: '#e0e4ff',
+        backgroundColor: COLORS.accentSoft,
         alignItems: 'center',
         justifyContent: 'center',
+        borderWidth: 1,
+        borderColor: COLORS.borderStrong,
     },
     avatarText: {
-        color: '#111',
+        color: COLORS.text,
         fontSize: 18,
         fontWeight: 'bold',
     },
@@ -203,13 +330,13 @@ const styles = StyleSheet.create({
         marginRight: 8,
     },
     chatTitle: {
-        color: '#111',
+        color: COLORS.text,
         fontSize: 16,
         fontWeight: 'bold',
         marginBottom: 4,
     },
     chatDescription: {
-        color: '#555',
+        color: COLORS.mutedText,
         fontSize: 13,
     },
     chatMeta: {
@@ -217,38 +344,121 @@ const styles = StyleSheet.create({
         justifyContent: 'space-between',
         height: 40,
     },
-    chatTime: {
-        color: '#999',
-        fontSize: 11,
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 2,
+        marginBottom: 10,
     },
-    unreadBadge: {
-        marginTop: 4,
-        minWidth: 20,
-        height: 20,
-        borderRadius: 10,
-        backgroundColor: '#3d7cff',
+    sectionTitle: {
+        color: COLORS.text,
+        fontSize: 14,
+        fontWeight: '800',
+    },
+    refreshButton: {
+        padding: 8,
+        borderRadius: 12,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
+    },
+    loadingRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+        paddingHorizontal: 6,
+        paddingVertical: 10,
+    },
+    loadingText: {
+        color: COLORS.mutedText,
+        fontSize: 13,
+    },
+    errorBox: {
+        padding: 10,
+        borderRadius: 14,
+        backgroundColor: 'rgba(255, 70, 70, 0.08)',
+        borderWidth: 1,
+        borderColor: 'rgba(255, 70, 70, 0.20)',
+        marginBottom: 10,
+    },
+    errorText: {
+        color: COLORS.mutedText,
+        fontSize: 13,
+    },
+    subscribeButton: {
+        paddingVertical: 7,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        backgroundColor: COLORS.accentSoft,
+        borderWidth: 1,
+        borderColor: COLORS.borderStrong,
+    },
+    subscribeButtonDisabled: {
+        opacity: 0.6,
+    },
+    subscribeButtonText: {
+        color: COLORS.text,
+        fontSize: 12,
+        fontWeight: '800',
+    },
+    subscribedPill: {
+        paddingVertical: 7,
+        paddingHorizontal: 10,
+        borderRadius: 12,
+        backgroundColor: 'rgba(43, 255, 123, 0.10)',
+        borderWidth: 1,
+        borderColor: 'rgba(43, 255, 123, 0.22)',
+    },
+    subscribedText: {
+        color: COLORS.text,
+        fontSize: 12,
+        fontWeight: '800',
+    },
+    emptyContainer: {
+        paddingVertical: 40,
         alignItems: 'center',
         justifyContent: 'center',
-        paddingHorizontal: 6,
+    },
+    emptyText: {
+        color: COLORS.mutedText,
+        fontSize: 14,
     },
     unreadBadgeText: {
-        color: '#fff',
+        color: COLORS.ink,
         fontSize: 11,
         fontWeight: 'bold',
     },
     separator: {
         height: 1,
         marginLeft: 68,
-        backgroundColor: '#ececf0',
+        backgroundColor: 'transparent',
     },
     globalCard: {
         flexDirection: 'row',
         alignItems: 'center',
-        paddingHorizontal: 20,
+        paddingHorizontal: 18,
         paddingVertical: 16,
+        marginHorizontal: 18,
+        marginTop: 12,
+        borderRadius: 18,
+        backgroundColor: COLORS.surface,
+        borderWidth: 1,
+        borderColor: COLORS.border,
     },
     avatarCircleGlobal: {
-        backgroundColor: '#3d7cff',
+        backgroundColor: COLORS.accent,
+    },
+    chatTitleGlobal: {
+        color: COLORS.text,
+        fontSize: 16,
+        fontWeight: '800',
+        marginBottom: 4,
+    },
+    chatDescriptionGlobal: {
+        color: COLORS.mutedText,
+        fontSize: 13,
+        lineHeight: 18,
     },
 });
 
