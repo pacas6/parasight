@@ -1,0 +1,38 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: parasight-server
+
+  # 1. Configuração da Base de Dados (PostgreSQL)
+  datasource:
+    url: jdbc:postgresql://localhost:5432/paraisghtdb
+    username: postgres
+    password: cassenda
+    driver-class-name: org.postgresql.Driver
+
+  # 2. Configuração JPA e Hibernate Spatial (PostGIS)
+  jpa:
+    # Dialeto específico para suportar geometria/GPS
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    hibernate:
+      ddl-auto: update # Atualiza o esquema da BD sem apagar dados
+    show-sql: true # DICA: Deixa true para veres as queries a correr na consola durante a apresentação!
+    properties:
+      hibernate:
+        format_sql: true
+
+  # 3. Configuração de Upload (Para não dar erro ao enviar fotos grandes)
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 10MB
+      max-request-size: 10MB
+
+# 4. As tuas configurações customizadas da AWS (S3)
+aws:
+  accessKeyId: ${AWS_ACCESS_KEY_ID:AKIA4S2BZUANMWZS4QUD}
+  secretAccessKey: ${AWS_SECRET_ACCESS_KEY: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}
+  region: ${AWS_REGION:eu-west-1}
+  bucketName: ${AWS_S3_BUCKET_NAME:parasight-uploads}

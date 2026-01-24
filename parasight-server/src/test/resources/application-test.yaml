@@ -1,0 +1,20 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:parasight_test;MODE=PostgreSQL;DB_CLOSE_DELAY=-1
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  jpa:
+    # For tests we don't need PostGIS dialect; use sane defaults.
+    database-platform: org.hibernate.dialect.H2Dialect
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+    properties:
+      hibernate:
+        format_sql: false
+aws:
+  accessKeyId: ""
+  secretAccessKey: ""
+  region: eu-west-1
+  bucketName: parasight-uploads
